@@ -2,14 +2,16 @@
 use std::io::{self, Write};
 
 fn main() {
-    print!("$ ");
-    io::stdout().flush().unwrap();
+    loop {
+        print!("$ ");
+        io::stdout().flush().unwrap();
 
-    let mut input_buff = String::new();
-    io::stdin()
-        .read_line(&mut input_buff)
-        .expect("failed to read stdin");
+        let mut input_buff = String::new();
+        io::stdin()
+            .read_line(&mut input_buff)
+            .expect("failed to read stdin");
 
-    let cmd = input_buff.trim();
-    eprintln!("{cmd}: command not found");
+        let cmd = input_buff.trim();
+        eprintln!("{cmd}: command not found");
+    }
 }
