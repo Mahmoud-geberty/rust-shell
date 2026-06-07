@@ -2,6 +2,7 @@
 use std::io::{self, Write};
 
 fn main() {
+    const BUILTIN: &[&str] = &["echo", "exit", "type"];
     loop {
         print!("$ ");
         io::stdout().flush().unwrap();
@@ -18,6 +19,12 @@ fn main() {
 
         if cmd == "exit" {
             break;
+        } else if cmd == "type" {
+            if BUILTIN.contains(&opts) {
+                println!("{opts} is a shell builtin");
+            } else {
+                println!("{opts}: not found");
+            }
         } else if cmd == "echo" {
             println!("{opts}");
         } else {
