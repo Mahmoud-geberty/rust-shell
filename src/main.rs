@@ -12,6 +12,9 @@ fn main() {
             .expect("failed to read stdin");
 
         let cmd = input_buff.trim();
+        if cmd == "exit" {
+            break;
+        }
         eprintln!("{cmd}: command not found");
     }
 }
