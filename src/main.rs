@@ -35,14 +35,14 @@ enum CmdType {
     Unknown,
 }
 
-const BUILTIN: &[&str] = &["", "echo", "exit", "type", "pwd"];
+const BUILTIN: &[&str] = &["", "echo", "exit", "type", "pwd", "cd"];
 
 fn main() {
     // TODO: I don't like this, because I'd have to add every new command here and also handle it
     // separately when parsing inputs.
     // Perhaps using some sort of hashmap would make sense, mapping commands to return a function
     // which can be later called with the command's arguments as input.
-    let cwd = env::current_dir().expect("cannot get cwd");
+    let mut cwd = env::current_dir().expect("cannot get cwd");
     loop {
         print!("$ ");
         io::stdout().flush().unwrap();
@@ -67,6 +67,12 @@ fn main() {
                     println!("{opts}");
                 } else if cmd == "pwd" {
                     println!("{}", cwd.display());
+                } else if cmd == "cd" {
+                    if env::set_current_dir(opts).is_err() {
+                        eprintln!("cd: {opts}: No such file or directory");
+                    } else {
+                        cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
+                    }
                 } else if cmd == "type" {
                     let cmd_type = get_cmd_type(opts);
                     match cmd_type {
