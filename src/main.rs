@@ -68,8 +68,24 @@ fn main() {
                 } else if cmd == "pwd" {
                     println!("{}", cwd.display());
                 } else if cmd == "cd" {
-                    if env::set_current_dir(opts).is_err() {
-                        eprintln!("cd: {opts}: No such file or directory");
+                    // get the first argument that doesn't start with -, and if it is ~ or starts
+                    // with ~ then replace the ~ with $HOME, else return the arg as a PathBuf
+                    let target_path = opts.split(" ").find(|opt| !opt.starts_with("-")).map_or(
+                        PathBuf::new(),
+                        |path| {
+                            if path.len() > 2 && path.starts_with("~/") {
+                                env::home_dir()
+                                    .expect("failed to get homedir")
+                                    .join(&path[2..])
+                            } else if path == "~" {
+                                env::home_dir().expect("failed to get homedir")
+                            } else {
+                                PathBuf::from(path)
+                            }
+                        },
+                    );
+                    if env::set_current_dir(&target_path).is_err() {
+                        eprintln!("cd: {}: No such file or directory", target_path.display());
                     } else {
                         cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
                     }
