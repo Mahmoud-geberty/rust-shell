@@ -1,6 +1,7 @@
 use is_executable::is_executable;
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::process::Command;
 use std::{env, path::PathBuf};
 
 fn find_in_path(exec: &str) -> Option<PathBuf> {
@@ -16,10 +17,31 @@ fn find_in_path(exec: &str) -> Option<PathBuf> {
     None
 }
 
+fn get_cmd_type(cmd: &str) -> CmdType {
+    if BUILTIN.contains(&cmd) {
+        CmdType::Builtin
+    } else {
+        if let Some(_) = find_in_path(cmd) {
+            CmdType::Executable
+        } else {
+            CmdType::Unknown
+        }
+    }
+}
+
+enum CmdType {
+    Builtin,
+    Executable,
+    Unknown,
+}
+
+const BUILTIN: &[&str] = &["", "echo", "exit", "type"];
+
 fn main() {
     // TODO: I don't like this, because I'd have to add every new command here and also handle it
-    // separately when parsing inputs
-    const BUILTIN: &[&str] = &["echo", "exit", "type"];
+    // separately when parsing inputs.
+    // Perhaps using some sort of hashmap would make sense, mapping commands to return function
+    // which can be later called with the command's arguments as input.
     loop {
         print!("$ ");
         io::stdout().flush().unwrap();
@@ -34,24 +56,40 @@ fn main() {
             .split_once(" ")
             .unwrap_or_else(|| (trimmed_input, ""));
 
-        if cmd == "exit" {
-            break;
-        } else if cmd == "" {
-            continue;
-        } else if cmd == "type" {
-            if BUILTIN.contains(&opts) {
-                println!("{opts} is a shell builtin");
-            } else {
-                if let Some(path) = find_in_path(opts) {
-                    println!("{opts} is {}", path.display())
-                } else {
-                    println!("{opts}: not found");
+        match get_cmd_type(cmd) {
+            CmdType::Builtin => {
+                if cmd == "exit" {
+                    break;
+                } else if cmd == "" {
+                    continue;
+                } else if cmd == "echo" {
+                    println!("{opts}");
+                } else if cmd == "type" {
+                    let cmd_type = get_cmd_type(opts);
+                    match cmd_type {
+                        CmdType::Builtin => {
+                            println!("{opts} is a shell builtin");
+                        }
+                        CmdType::Executable => {
+                            // we know this is in PATH and executable so won't panic
+                            let path = find_in_path(opts).unwrap();
+                            println!("{opts} is {}", path.display())
+                        }
+                        CmdType::Unknown => {
+                            println!("{opts}: not found");
+                        }
+                    }
                 }
             }
-        } else if cmd == "echo" {
-            println!("{opts}");
-        } else {
-            eprintln!("{cmd}: command not found");
+            CmdType::Unknown => {
+                eprintln!("{cmd}: command not found");
+            }
+            CmdType::Executable => {
+                Command::new(cmd)
+                    .args(opts.split(" "))
+                    .status()
+                    .expect("failed to run executable cmd");
+            }
         }
     }
 }
