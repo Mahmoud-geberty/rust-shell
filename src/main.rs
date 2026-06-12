@@ -77,7 +77,7 @@ fn main() {
                                 env::home_dir()
                                     .expect("failed to get homedir")
                                     .join(&path[2..])
-                            } else if path == "~" {
+                            } else if path == "~" || path == "~/" {
                                 env::home_dir().expect("failed to get homedir")
                             } else {
                                 PathBuf::from(path)
