@@ -2,8 +2,10 @@ use is_executable::is_executable;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 use std::process::Command;
-use std::usize;
 use std::{env, path::PathBuf};
+use std::{mem, usize};
+
+use ParseState::*;
 
 fn find_in_path(exec: &str) -> Option<PathBuf> {
     let path_key = "PATH";
@@ -34,6 +36,23 @@ enum CmdType {
     Builtin,
     Executable,
     Unknown,
+}
+
+enum ParseState {
+    /// regular characters
+    Normal,
+    /// whitespace character detected
+    WhiteSpace,
+    /// characteres within single quotes
+    SingleQuote,
+    /// characters within double quotes
+    DoubleQuote,
+    /// character following the escape sequence
+    Escape,
+    /// after a ~ is seen, if / or whitespace follows then expand $HOME
+    HomeCheck,
+    /// $HOME was expanded but no whitespace seen yet
+    HomePath,
 }
 
 const BUILTIN: &[&str] = &["", "echo", "exit", "type", "pwd", "cd"];
@@ -67,7 +86,68 @@ fn main() {
 
         // TODO: parse the args a bit more to handle quotes and symbols etc, later it becomes its
         // own fn or smt
+        let mut state = Normal;
+        let mut word = String::new();
+        let mut words: Vec<String> = vec![];
+        let mut chars = opts.chars();
         let mut squote_open = false; // single quote state
+
+        loop {
+            match state {
+                Normal => match chars.next() {
+                    Some('\'') => state = SingleQuote,
+                    Some('"') => state = DoubleQuote,
+                    Some('\\') => state = Escape,
+                    Some('~') => state = HomeCheck,
+                    Some(c) if c.is_ascii_whitespace() => {
+                        words.push(mem::replace(&mut word, String::new()));
+                        state = WhiteSpace
+                    }
+                    Some(c) => word.push(c),
+                    None => break,
+                },
+                WhiteSpace => match chars.next() {
+                    Some('\'') => state = SingleQuote,
+                    Some('"') => state = DoubleQuote,
+                    Some('\\') => state = Escape,
+                    Some('~') => state = HomeCheck,
+                    Some(c) if !c.is_ascii_whitespace() => {
+                        word.push(c);
+                        state = Normal;
+                    }
+                    Some(_) => {
+                        // do nothing for more whitespace chars
+                    }
+                    None => {
+                        state = Normal;
+                        break;
+                    }
+                },
+                SingleQuote => match chars.next() {
+                    Some('\'') => state = Normal,
+                    Some(c) => word.push(c),
+                    None => {
+                        // TODO: handle this error, non matched quotes
+                        // for now just adding the missing quote
+                        word.push('\'');
+                        break;
+                    }
+                },
+                DoubleQuote => match chars.next() {
+                    Some('"') => state = Normal,
+                    Some(c) => word.push(c),
+                    None => {
+                        // TODO: handle this error, non matched quotes
+                        // for now just adding the missing quote
+                        word.push('"');
+                        break;
+                    }
+                },
+                Escape => {}
+                HomeCheck => {}
+                HomePath => {}
+            }
+        }
 
         let mut split_args = opts
             .split(|c: char| {
