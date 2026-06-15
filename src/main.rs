@@ -50,6 +50,8 @@ enum ParseState {
     DoubleQuote,
     /// character following the escape sequence
     Escape,
+    /// Escape within double quotes
+    EscapeDoubleQuote,
     /// after a ~ is seen, if / or whitespace follows then expand $HOME
     HomeCheck,
     /// $HOME was expanded but no whitespace seen yet
@@ -158,6 +160,9 @@ fn main() {
                 },
                 DoubleQuote => match chars.next() {
                     Some('"') => state = prev_state,
+                    Some('\\') => {
+                        state = EscapeDoubleQuote;
+                    }
                     Some(c) => word.push(c),
                     None => {
                         // TODO: handle this error, non matched quotes
@@ -171,6 +176,13 @@ fn main() {
                     Some(c) => {
                         word.push(c);
                         state = prev_state;
+                    }
+                    None => break,
+                },
+                EscapeDoubleQuote => match chars.next() {
+                    Some(c) => {
+                        word.push(c);
+                        state = DoubleQuote;
                     }
                     None => break,
                 },
