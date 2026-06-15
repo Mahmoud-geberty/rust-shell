@@ -1,9 +1,9 @@
 use is_executable::is_executable;
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::mem;
 use std::process::Command;
 use std::{env, path::PathBuf};
-use std::{mem, usize};
 
 use ParseState::*;
 
@@ -75,17 +75,7 @@ fn main() {
             .read_line(&mut input_buff)
             .expect("failed to read stdin");
 
-        // let mut input_buff = format!("{}", input_buff.trim());
-        //
-        // // force an even number of ' for now
-        // if input_buff.matches("'").count() % 2 != 0 {
-        //     input_buff.push_str("'");
-        // }
-
         let trimmed_input = input_buff.trim();
-        let (cmd, opts) = trimmed_input
-            .split_once(" ")
-            .unwrap_or_else(|| (trimmed_input, ""));
 
         // TODO: parse the args a bit more to handle quotes and symbols etc, later it becomes its
         // own fn or smt
@@ -93,8 +83,7 @@ fn main() {
         let mut prev_state = Normal;
         let mut word = String::new();
         let mut words: Vec<String> = vec![];
-        let mut chars = opts.chars();
-        let mut squote_open = false; // single quote state
+        let mut chars = trimmed_input.chars();
 
         loop {
             match state {
@@ -250,84 +239,11 @@ fn main() {
             }
         }
 
-        let mut split_args = opts
-            .split(|c: char| {
-                if c == '\'' {
-                    squote_open = !squote_open;
-                    false
-                } else {
-                    c.is_ascii_whitespace() && !squote_open
-                }
-            })
-            .map(|arg| {
-                let mut arg_str = String::new();
-                if arg.chars().all(|c| c.is_whitespace()) {
-                    return "".to_string();
-                }
-
-                if arg.starts_with("'") {
-                    // handle single quoted args, where special characters have no meaning
-                    let mut start_idx: usize = 0;
-                    loop {
-                        if let Some(squote_idx) = arg[start_idx..].find("'") {
-                            let end_idx = squote_idx + start_idx;
-                            arg_str.push_str(&arg[start_idx..end_idx]);
-                            start_idx += squote_idx + 1;
-                            if start_idx >= arg.len() {
-                                break;
-                            }
-                        } else {
-                            arg_str.push_str(&arg[start_idx..arg.len()]);
-                            break;
-                        }
-                    }
-                } else if arg.len() > 2 && arg.starts_with("~/") {
-                    // handle expanding $HOME into args starting with ~/
-                    let result = env::home_dir()
-                        .expect("failed to get homedir")
-                        .join(&arg[2..])
-                        .to_string_lossy()
-                        .into_owned();
-
-                    let mut start_idx: usize = 0;
-                    loop {
-                        if let Some(squote_idx) = result[start_idx..].find("'") {
-                            // concatenate by just removing the '' between args
-                            let end_idx = squote_idx + start_idx;
-                            arg_str.push_str(&result[start_idx..end_idx]);
-                            start_idx += squote_idx + 1;
-                            if start_idx >= result.len() {
-                                break;
-                            }
-                        } else {
-                            arg_str.push_str(&result[start_idx..result.len()]);
-                            break;
-                        }
-                    }
-                } else if arg == "~" || arg == "~/" {
-                    // replace args that are only ~ with $HOME
-                    let result = env::home_dir().expect("failed to get homedir");
-                    arg_str.push_str(&result.to_string_lossy().into_owned());
-                } else {
-                    // use the arg as is
-                    let mut start_idx: usize = 0;
-                    loop {
-                        if let Some(squote_idx) = arg[start_idx..].find("'") {
-                            // concatenate by just removing the '' between args
-                            let end_idx = squote_idx + start_idx;
-                            arg_str.push_str(&arg[start_idx..end_idx]);
-                            start_idx += squote_idx + 1;
-                            if start_idx >= arg.len() {
-                                break;
-                            }
-                        } else {
-                            arg_str.push_str(&arg[start_idx..arg.len()]);
-                            break;
-                        }
-                    }
-                }
-                arg_str
-            });
+        let (cmd, opts): (&str, &[String]) = match words.as_slice() {
+            [] => ("", &[]),
+            [first] => (first.as_str(), &[]),
+            [first, rest @ ..] => (first.as_str(), rest),
+        };
 
         match get_cmd_type(cmd) {
             CmdType::Builtin => {
@@ -336,33 +252,19 @@ fn main() {
                 } else if cmd == "" {
                     continue;
                 } else if cmd == "echo" {
-                    let proc_opts = words
-                        .into_iter()
-                        .reduce(|mut acum, arg| {
-                            if arg.len() >= 1 {
-                                acum.push_str(&format!(" {}", arg));
-                            }
-                            acum
-                        })
-                        .unwrap_or(String::new());
+                    let proc_opts = opts.join(" ");
                     println!("{proc_opts}");
                 } else if cmd == "pwd" {
                     println!("{}", cwd.display());
                 } else if cmd == "cd" {
-                    let proc_opts = words
-                        .into_iter()
-                        .reduce(|mut acum, arg| {
-                            acum.push_str(&arg);
-                            acum
-                        })
-                        .unwrap_or(String::new());
+                    let proc_opts = opts.join(" ");
                     if env::set_current_dir(&proc_opts).is_err() {
                         eprintln!("cd: {}: No such file or directory", proc_opts);
                     } else {
                         cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
                     }
                 } else if cmd == "type" {
-                    let proc_opts = words.into_iter().next().unwrap_or(String::new());
+                    let proc_opts = opts.join(" ");
                     let cmd_type = get_cmd_type(&proc_opts);
                     match cmd_type {
                         CmdType::Builtin => {
@@ -384,7 +286,7 @@ fn main() {
             }
             CmdType::Executable => {
                 Command::new(cmd)
-                    .args(words)
+                    .args(opts)
                     .status()
                     .expect("failed to run executable cmd");
             }
