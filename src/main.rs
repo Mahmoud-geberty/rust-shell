@@ -38,6 +38,7 @@ enum CmdType {
     Unknown,
 }
 
+#[derive(Copy, Clone, PartialEq)]
 enum ParseState {
     /// regular characters
     Normal,
@@ -87,6 +88,7 @@ fn main() {
         // TODO: parse the args a bit more to handle quotes and symbols etc, later it becomes its
         // own fn or smt
         let mut state = Normal;
+        let mut prev_state = Normal;
         let mut word = String::new();
         let mut words: Vec<String> = vec![];
         let mut chars = opts.chars();
@@ -95,21 +97,40 @@ fn main() {
         loop {
             match state {
                 Normal => match chars.next() {
-                    Some('\'') => state = SingleQuote,
-                    Some('"') => state = DoubleQuote,
-                    Some('\\') => state = Escape,
+                    Some('\'') => {
+                        state = SingleQuote;
+                        prev_state = Normal;
+                    }
+                    Some('"') => {
+                        state = DoubleQuote;
+                    }
+                    Some('\\') => {
+                        state = Escape;
+                    }
                     Some('~') => state = HomeCheck,
                     Some(c) if c.is_ascii_whitespace() => {
                         words.push(mem::replace(&mut word, String::new()));
                         state = WhiteSpace
                     }
                     Some(c) => word.push(c),
-                    None => break,
+                    None => {
+                        words.push(mem::replace(&mut word, String::new()));
+                        break;
+                    }
                 },
                 WhiteSpace => match chars.next() {
-                    Some('\'') => state = SingleQuote,
-                    Some('"') => state = DoubleQuote,
-                    Some('\\') => state = Escape,
+                    Some('\'') => {
+                        state = SingleQuote;
+                        prev_state = Normal;
+                    }
+                    Some('"') => {
+                        state = DoubleQuote;
+                        prev_state = Normal;
+                    }
+                    Some('\\') => {
+                        state = Escape;
+                        prev_state = Normal;
+                    }
                     Some('~') => state = HomeCheck,
                     Some(c) if !c.is_ascii_whitespace() => {
                         word.push(c);
@@ -119,33 +140,101 @@ fn main() {
                         // do nothing for more whitespace chars
                     }
                     None => {
-                        state = Normal;
+                        // shouldn't really happen since the input is trimmed
+                        // state = Normal;
                         break;
                     }
                 },
                 SingleQuote => match chars.next() {
-                    Some('\'') => state = Normal,
+                    Some('\'') => state = prev_state,
                     Some(c) => word.push(c),
                     None => {
                         // TODO: handle this error, non matched quotes
                         // for now just adding the missing quote
                         word.push('\'');
+                        words.push(mem::replace(&mut word, String::new()));
                         break;
                     }
                 },
                 DoubleQuote => match chars.next() {
-                    Some('"') => state = Normal,
+                    Some('"') => state = prev_state,
                     Some(c) => word.push(c),
                     None => {
                         // TODO: handle this error, non matched quotes
                         // for now just adding the missing quote
                         word.push('"');
+                        words.push(mem::replace(&mut word, String::new()));
                         break;
                     }
                 },
-                Escape => {}
-                HomeCheck => {}
-                HomePath => {}
+                Escape => match chars.next() {
+                    Some(c) => {
+                        word.push(c);
+                        state = prev_state;
+                    }
+                    None => break,
+                },
+                HomeCheck => match chars.next() {
+                    Some('/') => {
+                        // expand $HOME then go to HomePath
+                        let home = env::home_dir()
+                            .expect("failed to get homedir")
+                            .to_string_lossy()
+                            .into_owned();
+                        word.push_str(&format!("{home}/"));
+                        state = HomePath;
+                    }
+                    Some(c) if c.is_ascii_whitespace() => {
+                        // expand $HOME then go to Normal
+                        let home = env::home_dir()
+                            .expect("failed to get homedir")
+                            .to_string_lossy()
+                            .into_owned();
+                        word.push_str(&home);
+                        state = Normal;
+                    }
+                    Some(c) => {
+                        // push ~ without expanding, then push the char that followed
+                        word.push('~');
+                        word.push(c);
+                        state = Normal;
+                    }
+                    None => {
+                        let home = env::home_dir()
+                            .expect("failed to get homedir")
+                            .to_string_lossy()
+                            .into_owned();
+                        word.push_str(&home);
+                        words.push(mem::replace(&mut word, String::new()));
+                        // state = Normal;
+                        break;
+                    }
+                },
+                HomePath => match chars.next() {
+                    // same as Normal, except we ignore ~
+                    Some('\'') => {
+                        state = SingleQuote;
+                        prev_state = HomePath;
+                    }
+                    Some('"') => {
+                        state = DoubleQuote;
+                        prev_state = HomePath;
+                    }
+                    Some('\\') => {
+                        state = Escape;
+                        prev_state = HomePath;
+                    }
+                    Some(c) if c.is_ascii_whitespace() => {
+                        words.push(mem::replace(&mut word, String::new()));
+                        state = WhiteSpace
+                    }
+                    Some(c) => word.push(c),
+                    None => {
+                        words.push(mem::replace(&mut word, String::new()));
+                        // state = Normal;
+                        break;
+                    }
+                },
             }
         }
 
@@ -235,7 +324,8 @@ fn main() {
                 } else if cmd == "" {
                     continue;
                 } else if cmd == "echo" {
-                    let proc_opts = split_args
+                    let proc_opts = words
+                        .into_iter()
                         .reduce(|mut acum, arg| {
                             if arg.len() >= 1 {
                                 acum.push_str(&format!(" {}", arg));
@@ -247,7 +337,8 @@ fn main() {
                 } else if cmd == "pwd" {
                     println!("{}", cwd.display());
                 } else if cmd == "cd" {
-                    let proc_opts = split_args
+                    let proc_opts = words
+                        .into_iter()
                         .reduce(|mut acum, arg| {
                             acum.push_str(&arg);
                             acum
@@ -259,7 +350,7 @@ fn main() {
                         cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
                     }
                 } else if cmd == "type" {
-                    let proc_opts = split_args.next().unwrap_or(String::new());
+                    let proc_opts = words.into_iter().next().unwrap_or(String::new());
                     let cmd_type = get_cmd_type(&proc_opts);
                     match cmd_type {
                         CmdType::Builtin => {
@@ -281,7 +372,7 @@ fn main() {
             }
             CmdType::Executable => {
                 Command::new(cmd)
-                    .args(split_args)
+                    .args(words)
                     .status()
                     .expect("failed to run executable cmd");
             }
