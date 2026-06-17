@@ -1,11 +1,12 @@
 use is_executable::is_executable;
 #[allow(unused_imports)]
 use std::io::{self, Write};
+use std::io::{Stdout, stdout};
 use std::mem;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
-use ParseState::*;
+use TokenState::*;
 
 fn find_in_path(exec: &str) -> Option<PathBuf> {
     let path_key = "PATH";
@@ -57,8 +58,9 @@ fn main() {
 
         let trimmed_input = input_buff.trim();
 
-        let words = lex(trimmed_input);
-        println!("tokens: {words:#?}");
+        let lexer = lex(trimmed_input);
+        let words = vec!["".to_string()];
+        println!("tokens: {lexer:?}");
         let (cmd, opts): (&str, &[String]) = match words.as_slice() {
             [] => ("", &[]),
             [first] => (first.as_str(), &[]),
@@ -115,7 +117,7 @@ fn main() {
 }
 
 #[derive(Copy, Clone, PartialEq)]
-enum ParseState {
+enum TokenState {
     /// regular characters
     Normal,
     /// whitespace character detected
@@ -139,6 +141,7 @@ enum ParseState {
     RedirectIn,
 }
 
+#[derive(Debug)]
 enum Token {
     /// just a name
     Identifier(String),
@@ -150,17 +153,62 @@ enum Token {
     RedirectStderr,
     /// 2>> operator
     AppendStderr,
+    /// just a default value for when there is no operator
+    Nop,
 }
 
 // TODO: implement the parser, something that can take the populated
 // lexer and identify command, operators, and operands etc, with execution in mind
 
+struct Parser<'a> {
+    cmd: &'a str,
+    args: Vec<String>,
+    // just own the lexer for now
+    lexer: Lexer,
+    op: Token,
+    /// the operand of Self::op
+    stdout: Box<dyn Write>,
+
+    is_cmd_parsed: bool,
+    is_op_parsed: bool,
+    is_stdout_parsed: bool,
+}
+
+impl<'a> Parser<'a> {
+    fn new() -> Self {
+        Parser {
+            cmd: "",
+            args: vec![],
+            lexer: Lexer::new(),
+            op: Token::Nop,
+            stdout: Box::new(io::stdout()),
+            is_cmd_parsed: false,
+            is_op_parsed: false,
+            is_stdout_parsed: false,
+        }
+    }
+    fn parse(&mut self, lexer: Lexer) {
+        self.lexer = lexer;
+        let tokens = lexer.tokens;
+        for (pos, token) in tokens.iter().enumerate() {
+            match token {
+                Token::Identifier(val) => {
+                    if !self.is_cmd_parsed && !self.is_op_parsed {
+                        self.cmd = val;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 struct Lexer {
     tokens: Vec<Token>,
 }
 
 impl Lexer {
-    fn new() -> Lexer {
+    fn new() -> Self {
         Lexer { tokens: vec![] }
     }
     /// wraps the input string into an Identifier token
@@ -187,8 +235,8 @@ impl Lexer {
 }
 
 struct State {
-    current: ParseState,
-    prev: ParseState,
+    current: TokenState,
+    prev: TokenState,
     /// flag to prevent expanding ~ twice in the same token
     is_home_expanded: bool,
     /// the first char in the string
@@ -201,7 +249,7 @@ struct State {
 }
 
 // TODO: figure out the proper return type
-fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
+fn lex<'a>(trimmed_input: &'a str) -> Lexer {
     let mut state = State {
         current: Normal,
         prev: Normal,
@@ -213,7 +261,6 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
     };
 
     let mut word = String::new();
-    let mut words: Vec<String> = vec![];
     let mut lexer = Lexer::new();
     let mut chars = trimmed_input.chars();
 
@@ -286,10 +333,12 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
                 }
                 Some(op @ '>') => {
                     word.push(op);
+                    state.operator = op;
                     state.current = RedirectOut;
                 }
                 Some(op @ '<') => {
                     word.push(op);
+                    state.operator = op;
                     state.current = RedirectIn;
                 }
                 Some(c) if !c.is_ascii_whitespace() => {
@@ -308,10 +357,12 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
             Digit => match chars.next() {
                 Some(c) if c.is_ascii_whitespace() => {
                     lexer.identifier(&mut word);
+                    state.digits = 0;
                     state.current = WhiteSpace;
                 }
                 Some(digit) if digit.is_numeric() => {
                     word.push(digit);
+                    state.digits = 0;
                     state.current = Digit;
                 }
                 Some(c @ '>') => {
@@ -326,6 +377,7 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
                 }
                 Some(c) => {
                     word.push(c);
+                    state.digits = 0;
                     state.current = Normal;
                 }
                 None => {
@@ -334,19 +386,31 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
                 }
             },
             RedirectOut => match chars.next() {
-                Some(c @ '>') => {
-                    word.push(c);
-                    lexer.identifier(&mut word);
+                Some('>') => {
+                    word = String::new();
+                    if state.digits == 2 {
+                        lexer.append_stderr();
+                    } else {
+                        // for now 1 or any digit other than 2 will mean stdout
+                        lexer.append_stdout();
+                    }
+                    state.digits = 0;
                     state.current = Normal;
-                }
-                Some(c) if c.is_ascii_whitespace() => {
-                    lexer.identifier(&mut word);
-                    state.current = WhiteSpace;
                 }
                 Some(c) => {
-                    lexer.identifier(&mut word);
-                    word.push(c);
-                    state.current = Normal;
+                    word = String::new();
+                    if state.digits == 2 {
+                        lexer.redirect_stderr();
+                    } else {
+                        // for now 1 or any digit other than 2 will mean stdout
+                        lexer.redirect_stdout();
+                    }
+                    state.digits = 0;
+                    if c.is_ascii_whitespace() {
+                        state.current = WhiteSpace;
+                    } else {
+                        state.current = Normal
+                    }
                 }
                 None => {
                     // NOTE: this is technically an error, the command can't end with an operator
@@ -355,6 +419,8 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
                 }
             },
             RedirectIn => match chars.next() {
+                // treat it like a regular identifier till I figure out how to handle redirecting
+                // stdin
                 Some(c @ '<') => {
                     word.push(c);
                     lexer.identifier(&mut word);
@@ -453,5 +519,5 @@ fn lex<'a>(trimmed_input: &'a str) -> Vec<String> {
             },
         }
     }
-    words
+    lexer
 }
