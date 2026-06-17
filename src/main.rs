@@ -1,8 +1,9 @@
 use is_executable::is_executable;
+use std::fs::File;
 #[allow(unused_imports)]
 use std::io::{self, Write};
-use std::io::{Stdout, stdout};
 use std::mem;
+use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
@@ -59,15 +60,25 @@ fn main() {
         let trimmed_input = input_buff.trim();
 
         let lexer = lex(trimmed_input);
-        let words = vec!["".to_string()];
-        println!("tokens: {lexer:?}");
-        let (cmd, opts): (&str, &[String]) = match words.as_slice() {
-            [] => ("", &[]),
-            [first] => (first.as_str(), &[]),
-            [first, rest @ ..] => (first.as_str(), rest),
-        };
+        // println!("tokens: {lexer:?}");
 
-        match get_cmd_type(cmd) {
+        let mut parser = Parser::parse(lexer);
+        // let op = parser.op;
+        // let args = parser.args.clone();
+        // println!("Parse: {{");
+        // println!("  cmd: {}", parser.cmd);
+        // println!("  args: {args:?}",);
+        // println!("  op: {op:?}");
+        // println!("  is_cmd_parsed: {}", parser.is_cmd_parsed);
+        // println!("  is_op_parsed: {}", parser.is_op_parsed);
+        // println!("  is_op_filetrunc: {}", parser.is_op_filetrunc);
+        // println!("  is_op_fileappend: {}", parser.is_op_fileappend);
+        // println!("}}");
+
+        let cmd = parser.cmd;
+        let opts = parser.args;
+
+        match get_cmd_type(&cmd) {
             CmdType::Builtin => {
                 if cmd == "exit" {
                     break;
@@ -75,9 +86,10 @@ fn main() {
                     continue;
                 } else if cmd == "echo" {
                     let proc_opts = opts.join(" ");
-                    println!("{proc_opts}");
+                    writeln!(parser.stdout, "{}", proc_opts).expect("failed to echo into stdout");
                 } else if cmd == "pwd" {
-                    println!("{}", cwd.display());
+                    writeln!(parser.stdout, "{}", cwd.display())
+                        .expect("failed to pwd into stdout");
                 } else if cmd == "cd" {
                     let proc_opts = opts.join(" ");
                     if env::set_current_dir(&proc_opts).is_err() {
@@ -90,15 +102,18 @@ fn main() {
                     let cmd_type = get_cmd_type(&proc_opts);
                     match cmd_type {
                         CmdType::Builtin => {
-                            println!("{proc_opts} is a shell builtin");
+                            writeln!(parser.stdout, "{proc_opts} is a shell builtin")
+                                .expect("failed to print 'type' result into stdout");
                         }
                         CmdType::Executable => {
                             // we know this is in PATH and executable so won't panic
                             let path = find_in_path(&proc_opts).unwrap();
-                            println!("{proc_opts} is {}", path.display())
+                            writeln!(parser.stdout, "{proc_opts} is {}", path.display())
+                                .expect("failed to print 'type' result into stdout");
                         }
                         CmdType::Unknown => {
-                            println!("{proc_opts}: not found");
+                            writeln!(parser.stdout, "{proc_opts}: not found")
+                                .expect("failed to print 'type' result into stdout");
                         }
                     }
                 }
@@ -107,10 +122,25 @@ fn main() {
                 eprintln!("{cmd}: command not found");
             }
             CmdType::Executable => {
-                Command::new(cmd)
+                let output = Command::new(cmd)
                     .args(opts)
-                    .status()
+                    .output()
                     .expect("failed to run executable cmd");
+                parser
+                    .stdout
+                    .write_all(&output.stdout)
+                    .expect("failed to write Command output into to stdout");
+                if output.stderr.len() > 0 {
+                    eprint!(
+                        "{}",
+                        String::from_utf8(output.stderr)
+                            .expect("Command stderr is not proper UTF8?")
+                    );
+                }
+                // parser
+                //     .stdout
+                //     .write_all(b"\n")
+                //     .expect("failed to add newline to Command output");
             }
         }
     }
@@ -160,45 +190,72 @@ enum Token {
 // TODO: implement the parser, something that can take the populated
 // lexer and identify command, operators, and operands etc, with execution in mind
 
-struct Parser<'a> {
-    cmd: &'a str,
+struct Parser {
+    cmd: String,
     args: Vec<String>,
-    // just own the lexer for now
-    lexer: Lexer,
     op: Token,
     /// the operand of Self::op
     stdout: Box<dyn Write>,
-
     is_cmd_parsed: bool,
+    /// indicate the previous token was an operator,
+    /// should work nice so long as operators take one operand
     is_op_parsed: bool,
-    is_stdout_parsed: bool,
+    // does the operator overwrite a target file
+    is_op_filetrunc: bool,
+    // does the operator append to an existing file
+    is_op_fileappend: bool,
 }
 
-impl<'a> Parser<'a> {
-    fn new() -> Self {
-        Parser {
-            cmd: "",
+impl Parser {
+    fn parse(lexer: Lexer) -> Parser {
+        let mut parser = Parser {
+            cmd: String::new(),
             args: vec![],
-            lexer: Lexer::new(),
             op: Token::Nop,
             stdout: Box::new(io::stdout()),
             is_cmd_parsed: false,
             is_op_parsed: false,
-            is_stdout_parsed: false,
-        }
-    }
-    fn parse(&mut self, lexer: Lexer) {
-        self.lexer = lexer;
-        let tokens = lexer.tokens;
-        for (pos, token) in tokens.iter().enumerate() {
+            is_op_filetrunc: false,
+            is_op_fileappend: false,
+        };
+        for token in lexer.tokens {
             match token {
                 Token::Identifier(val) => {
-                    if !self.is_cmd_parsed && !self.is_op_parsed {
-                        self.cmd = val;
+                    if parser.is_op_parsed {
+                        if parser.is_op_filetrunc {
+                            parser.stdout =
+                                Box::new(File::create(val).ok().expect("failed to create file"));
+                        } else if parser.is_op_fileappend {
+                            parser.stdout = Box::new(
+                                File::options()
+                                    .append(true)
+                                    .open(val)
+                                    .ok()
+                                    .expect("failed to open file with append option "),
+                            )
+                        }
+                        parser.is_op_parsed = false;
+                    } else if !parser.is_cmd_parsed {
+                        parser.cmd = val.to_string();
+                        parser.is_cmd_parsed = true;
+                    } else {
+                        parser.args.push(val.to_string());
                     }
                 }
+                Token::RedirectStdout => {
+                    parser.is_op_parsed = true;
+                    parser.is_op_filetrunc = true;
+                    parser.op = Token::RedirectStdout;
+                }
+                Token::AppendStdout => {
+                    parser.is_op_parsed = true;
+                    parser.is_op_fileappend = true;
+                    parser.op = Token::AppendStdout;
+                }
+                _ => unimplemented!(),
             }
         }
+        parser
     }
 }
 
@@ -286,7 +343,9 @@ fn lex<'a>(trimmed_input: &'a str) -> Lexer {
                     }
                     Some('~') if !state.is_home_expanded => state.current = HomeCheck,
                     Some(c) if c.is_ascii_whitespace() => {
-                        lexer.identifier(&mut word);
+                        if word.len() > 0 {
+                            lexer.identifier(&mut word);
+                        }
                         state.current = WhiteSpace
                     }
                     Some(c @ '>') => {
