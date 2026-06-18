@@ -3,7 +3,6 @@ use std::fs::File;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 use std::mem;
-use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
@@ -75,8 +74,8 @@ fn main() {
         // println!("  is_op_fileappend: {}", parser.is_op_fileappend);
         // println!("}}");
 
-        let cmd = parser.cmd;
-        let opts = parser.args;
+        let cmd = &parser.cmd;
+        let opts = &parser.args;
 
         match get_cmd_type(&cmd) {
             CmdType::Builtin => {
@@ -86,14 +85,14 @@ fn main() {
                     continue;
                 } else if cmd == "echo" {
                     let proc_opts = opts.join(" ");
-                    writeln!(parser.stdout, "{}", proc_opts).expect("failed to echo into stdout");
+                    parser.write_stdout(&format!("{proc_opts}"));
                 } else if cmd == "pwd" {
-                    writeln!(parser.stdout, "{}", cwd.display())
-                        .expect("failed to pwd into stdout");
+                    parser.write_stdout(&format!("{}", cwd.display()));
                 } else if cmd == "cd" {
                     let proc_opts = opts.join(" ");
                     if env::set_current_dir(&proc_opts).is_err() {
-                        eprintln!("cd: {}: No such file or directory", proc_opts);
+                        parser
+                            .write_stderr(&format!("cd: {}: No such file or directory", proc_opts));
                     } else {
                         cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
                     }
@@ -102,24 +101,21 @@ fn main() {
                     let cmd_type = get_cmd_type(&proc_opts);
                     match cmd_type {
                         CmdType::Builtin => {
-                            writeln!(parser.stdout, "{proc_opts} is a shell builtin")
-                                .expect("failed to print 'type' result into stdout");
+                            parser.write_stdout(&format!("{proc_opts} is a shell builtin"));
                         }
                         CmdType::Executable => {
                             // we know this is in PATH and executable so won't panic
                             let path = find_in_path(&proc_opts).unwrap();
-                            writeln!(parser.stdout, "{proc_opts} is {}", path.display())
-                                .expect("failed to print 'type' result into stdout");
+                            parser.write_stdout(&format!("{proc_opts} is {}", path.display()));
                         }
                         CmdType::Unknown => {
-                            writeln!(parser.stdout, "{proc_opts}: not found")
-                                .expect("failed to print 'type' result into stdout");
+                            parser.write_stdout(&format!("{proc_opts}: not found"));
                         }
                     }
                 }
             }
             CmdType::Unknown => {
-                eprintln!("{cmd}: command not found");
+                parser.write_stderr(&format!("{cmd}: command not found"));
             }
             CmdType::Executable => {
                 let output = Command::new(cmd)
@@ -130,13 +126,10 @@ fn main() {
                     .stdout
                     .write_all(&output.stdout)
                     .expect("failed to write Command output into to stdout");
-                if output.stderr.len() > 0 {
-                    eprint!(
-                        "{}",
-                        String::from_utf8(output.stderr)
-                            .expect("Command stderr is not proper UTF8?")
-                    );
-                }
+                parser
+                    .stderr
+                    .write_all(&output.stderr)
+                    .expect("failed to write Command output into to stdout");
                 // parser
                 //     .stdout
                 //     .write_all(b"\n")
@@ -196,10 +189,13 @@ struct Parser {
     op: Token,
     /// the operand of Self::op
     stdout: Box<dyn Write>,
+    stderr: Box<dyn Write>,
     is_cmd_parsed: bool,
     /// indicate the previous token was an operator,
     /// should work nice so long as operators take one operand
     is_op_parsed: bool,
+    is_src_stdout: bool,
+    is_src_stderr: bool,
     // does the operator overwrite a target file
     is_op_filetrunc: bool,
     // does the operator append to an existing file
@@ -213,8 +209,11 @@ impl Parser {
             args: vec![],
             op: Token::Nop,
             stdout: Box::new(io::stdout()),
+            stderr: Box::new(io::stderr()),
             is_cmd_parsed: false,
             is_op_parsed: false,
+            is_src_stdout: true,
+            is_src_stderr: false,
             is_op_filetrunc: false,
             is_op_fileappend: false,
         };
@@ -223,16 +222,33 @@ impl Parser {
                 Token::Identifier(val) => {
                     if parser.is_op_parsed {
                         if parser.is_op_filetrunc {
-                            parser.stdout =
-                                Box::new(File::create(val).ok().expect("failed to create file"));
+                            if parser.is_src_stdout {
+                                parser.stdout = Box::new(
+                                    File::create(&val).ok().expect("failed to create file"),
+                                );
+                            } else if parser.is_src_stderr {
+                                parser.stderr = Box::new(
+                                    File::create(&val).ok().expect("failed to create file"),
+                                );
+                            }
                         } else if parser.is_op_fileappend {
-                            parser.stdout = Box::new(
-                                File::options()
-                                    .append(true)
-                                    .open(val)
-                                    .ok()
-                                    .expect("failed to open file with append option "),
-                            )
+                            if parser.is_src_stdout {
+                                parser.stdout = Box::new(
+                                    File::options()
+                                        .append(true)
+                                        .open(&val)
+                                        .ok()
+                                        .expect("failed to open file with append option "),
+                                );
+                            } else if parser.is_src_stderr {
+                                parser.stderr = Box::new(
+                                    File::options()
+                                        .append(true)
+                                        .open(&val)
+                                        .ok()
+                                        .expect("failed to open file with append option "),
+                                );
+                            }
                         }
                         parser.is_op_parsed = false;
                     } else if !parser.is_cmd_parsed {
@@ -245,17 +261,43 @@ impl Parser {
                 Token::RedirectStdout => {
                     parser.is_op_parsed = true;
                     parser.is_op_filetrunc = true;
+                    parser.is_src_stdout = true;
+                    parser.is_src_stderr = false;
                     parser.op = Token::RedirectStdout;
                 }
                 Token::AppendStdout => {
                     parser.is_op_parsed = true;
                     parser.is_op_fileappend = true;
+                    parser.is_src_stdout = true;
+                    parser.is_src_stderr = false;
                     parser.op = Token::AppendStdout;
+                }
+                Token::RedirectStderr => {
+                    parser.is_op_parsed = true;
+                    parser.is_op_filetrunc = true;
+                    parser.is_src_stdout = false;
+                    parser.is_src_stderr = true;
+                    parser.op = Token::RedirectStderr;
+                }
+                Token::AppendStderr => {
+                    parser.is_op_parsed = true;
+                    parser.is_op_fileappend = true;
+                    parser.is_src_stdout = false;
+                    parser.is_src_stderr = true;
+                    parser.op = Token::AppendStderr;
                 }
                 _ => unimplemented!(),
             }
         }
         parser
+    }
+
+    fn write_stdout(&mut self, payload: &str) {
+        // TODO: should return a Result<> sometime later
+        writeln!(self.stdout, "{}", payload).expect("failed to write payload into parser.stdout");
+    }
+    fn write_stderr(&mut self, payload: &str) {
+        writeln!(self.stderr, "{}", payload).expect("failed to write payload into parser.stderr");
     }
 }
 
