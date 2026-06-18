@@ -1,1 +1,18 @@
-cat: non: No such file or directory
+Cargo.lock
+Cargo.toml
+codecrafters.yml
+output.txt
+README.md
+src
+target
+test.com
+your_program.sh
+Cargo.lock
+Cargo.toml
+codecrafters.yml
+output.txt
+README.md
+src
+target
+test.com
+your_program.sh

@@ -3,6 +3,7 @@ use std::fs::File;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 use std::mem;
+use std::path::Path;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
@@ -236,6 +237,7 @@ impl Parser {
                                 parser.stdout = Box::new(
                                     File::options()
                                         .append(true)
+                                        .create(true)
                                         .open(&val)
                                         .ok()
                                         .expect("failed to open file with append option "),
@@ -244,6 +246,7 @@ impl Parser {
                                 parser.stderr = Box::new(
                                     File::options()
                                         .append(true)
+                                        .create(true)
                                         .open(&val)
                                         .ok()
                                         .expect("failed to open file with append option "),
