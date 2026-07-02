@@ -3,7 +3,6 @@ use std::fs::File;
 #[allow(unused_imports)]
 use std::io::{self, Write};
 use std::mem;
-use std::path::Path;
 use std::process::Command;
 use std::{env, path::PathBuf};
 
@@ -46,16 +45,14 @@ enum CmdType {
 // which can be later called with the command's arguments as input.
 const BUILTIN: &[&str] = &["", "echo", "exit", "type", "pwd", "cd"];
 
-fn main() {
+fn main() -> std::io::Result<()> {
     let mut cwd = env::current_dir().expect("cannot get cwd");
     loop {
         print!("$ ");
-        io::stdout().flush().unwrap();
+        io::stdout().flush()?;
 
         let mut input_buff = String::new();
-        io::stdin()
-            .read_line(&mut input_buff)
-            .expect("failed to read stdin");
+        io::stdin().read_line(&mut input_buff)?;
 
         let trimmed_input = input_buff.trim();
 
@@ -95,7 +92,7 @@ fn main() {
                         parser
                             .write_stderr(&format!("cd: {}: No such file or directory", proc_opts));
                     } else {
-                        cwd = env::current_dir().expect("failed to get cwd in the cd cmd");
+                        cwd = env::current_dir()?;
                     }
                 } else if cmd == "type" {
                     let proc_opts = opts.join(" ");
@@ -119,18 +116,9 @@ fn main() {
                 parser.write_stderr(&format!("{cmd}: command not found"));
             }
             CmdType::Executable => {
-                let output = Command::new(cmd)
-                    .args(opts)
-                    .output()
-                    .expect("failed to run executable cmd");
-                parser
-                    .stdout
-                    .write_all(&output.stdout)
-                    .expect("failed to write Command output into to stdout");
-                parser
-                    .stderr
-                    .write_all(&output.stderr)
-                    .expect("failed to write Command output into to stdout");
+                let output = Command::new(cmd).args(opts).output()?;
+                parser.stdout.write_all(&output.stdout)?;
+                parser.stderr.write_all(&output.stderr)?;
                 // parser
                 //     .stdout
                 //     .write_all(b"\n")
@@ -138,6 +126,7 @@ fn main() {
             }
         }
     }
+    Ok(())
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -295,12 +284,13 @@ impl Parser {
         parser
     }
 
-    fn write_stdout(&mut self, payload: &str) {
-        // TODO: should return a Result<> sometime later
-        writeln!(self.stdout, "{}", payload).expect("failed to write payload into parser.stdout");
+    fn write_stdout(&mut self, payload: &str) -> io::Result<()> {
+        writeln!(self.stdout, "{}", payload)?;
+        Ok(())
     }
-    fn write_stderr(&mut self, payload: &str) {
-        writeln!(self.stderr, "{}", payload).expect("failed to write payload into parser.stderr");
+    fn write_stderr(&mut self, payload: &str) -> io::Result<()> {
+        writeln!(self.stderr, "{}", payload)?;
+        Ok(())
     }
 }
 
