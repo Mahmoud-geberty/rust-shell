@@ -59,7 +59,8 @@ fn main() -> std::io::Result<()> {
         let lexer = lex(trimmed_input);
         // println!("tokens: {lexer:?}");
 
-        let mut parser = Parser::parse(lexer);
+        let mut parsed = Parser::parse(lexer);
+        // TODO: just implement Debug on the struct
         // let op = parser.op;
         // let args = parser.args.clone();
         // println!("Parse: {{");
@@ -72,8 +73,8 @@ fn main() -> std::io::Result<()> {
         // println!("  is_op_fileappend: {}", parser.is_op_fileappend);
         // println!("}}");
 
-        let cmd = &parser.cmd;
-        let opts = &parser.args;
+        let cmd = &parsed.cmd;
+        let opts = &parsed.args;
 
         match get_cmd_type(&cmd) {
             CmdType::Builtin => {
@@ -83,13 +84,13 @@ fn main() -> std::io::Result<()> {
                     continue;
                 } else if cmd == "echo" {
                     let proc_opts = opts.join(" ");
-                    parser.write_stdout(&format!("{proc_opts}"))?;
+                    parsed.write_stdout(&format!("{proc_opts}"))?;
                 } else if cmd == "pwd" {
-                    parser.write_stdout(&format!("{}", cwd.display()))?;
+                    parsed.write_stdout(&format!("{}", cwd.display()))?;
                 } else if cmd == "cd" {
                     let proc_opts = opts.join(" ");
                     if env::set_current_dir(&proc_opts).is_err() {
-                        parser.write_stderr(&format!(
+                        parsed.write_stderr(&format!(
                             "cd: {}: No such file or directory",
                             proc_opts
                         ))?;
@@ -101,26 +102,26 @@ fn main() -> std::io::Result<()> {
                     let cmd_type = get_cmd_type(&proc_opts);
                     match cmd_type {
                         CmdType::Builtin => {
-                            parser.write_stdout(&format!("{proc_opts} is a shell builtin"))?;
+                            parsed.write_stdout(&format!("{proc_opts} is a shell builtin"))?;
                         }
                         CmdType::Executable => {
                             // we know this is in PATH and executable so won't panic
                             let path = find_in_path(&proc_opts).unwrap();
-                            parser.write_stdout(&format!("{proc_opts} is {}", path.display()))?;
+                            parsed.write_stdout(&format!("{proc_opts} is {}", path.display()))?;
                         }
                         CmdType::Unknown => {
-                            parser.write_stdout(&format!("{proc_opts}: not found"))?;
+                            parsed.write_stdout(&format!("{proc_opts}: not found"))?;
                         }
                     }
                 }
             }
             CmdType::Unknown => {
-                parser.write_stderr(&format!("{cmd}: command not found"))?;
+                parsed.write_stderr(&format!("{cmd}: command not found"))?;
             }
             CmdType::Executable => {
                 let output = Command::new(cmd).args(opts).output()?;
-                parser.stdout.write_all(&output.stdout)?;
-                parser.stderr.write_all(&output.stderr)?;
+                parsed.stdout.write_all(&output.stdout)?;
+                parsed.stderr.write_all(&output.stderr)?;
                 // parser
                 //     .stdout
                 //     .write_all(b"\n")
