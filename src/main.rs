@@ -1,4 +1,5 @@
 use is_executable::is_executable;
+use std::fmt;
 use std::fs::File;
 #[allow(unused_imports)]
 use std::io::{self, Write};
@@ -8,6 +9,7 @@ use std::{env, path::PathBuf};
 
 use TokenState::*;
 
+/// WARN: panics if the system has no PATH
 fn find_in_path(exec: &str) -> Option<PathBuf> {
     let path_key = "PATH";
     let path = env::var_os(path_key).expect("PATH not found");
@@ -25,8 +27,8 @@ fn get_cmd_type(cmd: &str) -> CmdType {
     if BUILTIN.contains(&cmd) {
         CmdType::Builtin
     } else {
-        if let Some(_) = find_in_path(cmd) {
-            CmdType::Executable
+        if let Some(path) = find_in_path(cmd) {
+            CmdType::Executable(path)
         } else {
             CmdType::Unknown
         }
@@ -34,8 +36,11 @@ fn get_cmd_type(cmd: &str) -> CmdType {
 }
 
 enum CmdType {
+    /// A builtin shell command implemented here
     Builtin,
-    Executable,
+    /// A system shell command registered in PATH, returned with the command's path
+    Executable(PathBuf),
+    /// unrecognized shell command
     Unknown,
 }
 
@@ -60,18 +65,7 @@ fn main() -> std::io::Result<()> {
         // println!("tokens: {lexer:?}");
 
         let mut parsed = Parser::parse(lexer);
-        // TODO: just implement Debug on the struct
-        // let op = parser.op;
-        // let args = parser.args.clone();
-        // println!("Parse: {{");
-        // println!("  cmd: {}", parser.cmd);
-        // println!("  args: {args:?}",);
-        // println!("  op: {op:?}");
-        // println!("  is_cmd_parsed: {}", parser.is_cmd_parsed);
-        // println!("  is_op_parsed: {}", parser.is_op_parsed);
-        // println!("  is_op_filetrunc: {}", parser.is_op_filetrunc);
-        // println!("  is_op_fileappend: {}", parser.is_op_fileappend);
-        // println!("}}");
+        println!("{parsed:#?}");
 
         let cmd = &parsed.cmd;
         let opts = &parsed.args;
@@ -104,9 +98,8 @@ fn main() -> std::io::Result<()> {
                         CmdType::Builtin => {
                             parsed.write_stdout(&format!("{proc_opts} is a shell builtin"))?;
                         }
-                        CmdType::Executable => {
+                        CmdType::Executable(path) => {
                             // we know this is in PATH and executable so won't panic
-                            let path = find_in_path(&proc_opts).unwrap();
                             parsed.write_stdout(&format!("{proc_opts} is {}", path.display()))?;
                         }
                         CmdType::Unknown => {
@@ -118,7 +111,7 @@ fn main() -> std::io::Result<()> {
             CmdType::Unknown => {
                 parsed.write_stderr(&format!("{cmd}: command not found"))?;
             }
-            CmdType::Executable => {
+            CmdType::Executable(_) => {
                 let output = Command::new(cmd).args(opts).output()?;
                 parsed.stdout.write_all(&output.stdout)?;
                 parsed.stderr.write_all(&output.stderr)?;
@@ -173,16 +166,18 @@ enum Token {
     Nop,
 }
 
-// TODO: implement the parser, something that can take the populated
-// lexer and identify command, operators, and operands etc, with execution in mind
+// tell rust the Write objects we use will implement Debug
+pub trait DbgWrite: Write + fmt::Debug {}
+impl<T: Write + fmt::Debug> DbgWrite for T {}
 
+#[derive(Debug)]
 struct Parser {
     cmd: String,
     args: Vec<String>,
     op: Token,
     /// the operand of Self::op
-    stdout: Box<dyn Write>,
-    stderr: Box<dyn Write>,
+    stdout: Box<dyn DbgWrite>,
+    stderr: Box<dyn DbgWrite>,
     is_cmd_parsed: bool,
     /// indicate the previous token was an operator,
     /// should work nice so long as operators take one operand
