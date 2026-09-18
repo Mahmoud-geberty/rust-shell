@@ -65,7 +65,7 @@ fn main() -> std::io::Result<()> {
         // println!("tokens: {lexer:?}");
 
         let mut parsed = Parser::parse(lexer);
-        println!("{parsed:#?}");
+        // dbg!("{parsed:#?}");
 
         let cmd = &parsed.cmd;
         let opts = &parsed.args;
@@ -182,6 +182,8 @@ struct Parser {
     /// indicate the previous token was an operator,
     /// should work nice so long as operators take one operand
     is_op_parsed: bool,
+    /// indicate the operation is an append or a redirect op
+    is_op_file_io: bool,
     is_src_stdout: bool,
     is_src_stderr: bool,
     // does the operator overwrite a target file
@@ -190,6 +192,8 @@ struct Parser {
     is_op_fileappend: bool,
 }
 
+// TODO: explore making a CMD type that encapsulates its own execution so that the if-else doesn't
+// grow into a monolithic monstrosity
 impl Parser {
     fn parse(lexer: Lexer) -> Parser {
         let mut parser = Parser {
@@ -200,6 +204,7 @@ impl Parser {
             stderr: Box::new(io::stderr()),
             is_cmd_parsed: false,
             is_op_parsed: false,
+            is_op_file_io: false,
             is_src_stdout: true,
             is_src_stderr: false,
             is_op_filetrunc: false,
@@ -208,39 +213,23 @@ impl Parser {
         for token in lexer.tokens {
             match token {
                 Token::Identifier(val) => {
-                    if parser.is_op_parsed {
-                        if parser.is_op_filetrunc {
-                            if parser.is_src_stdout {
-                                parser.stdout = Box::new(
-                                    File::create(&val).ok().expect("failed to create file"),
-                                );
-                            } else if parser.is_src_stderr {
-                                parser.stderr = Box::new(
-                                    File::create(&val).ok().expect("failed to create file"),
-                                );
-                            }
-                        } else if parser.is_op_fileappend {
-                            if parser.is_src_stdout {
-                                parser.stdout = Box::new(
-                                    File::options()
-                                        .append(true)
-                                        .create(true)
-                                        .open(&val)
-                                        .ok()
-                                        .expect("failed to open file with append option "),
-                                );
-                            } else if parser.is_src_stderr {
-                                parser.stderr = Box::new(
-                                    File::options()
-                                        .append(true)
-                                        .create(true)
-                                        .open(&val)
-                                        .ok()
-                                        .expect("failed to open file with append option "),
-                                );
-                            }
-                        }
-                        parser.is_op_parsed = false;
+                    if parser.is_op_file_io {
+                        let file_op_src = if parser.is_src_stdout {
+                            &mut parser.stdout
+                        } else {
+                            &mut parser.stderr
+                        };
+
+                        *file_op_src = Box::new(
+                            File::options()
+                                .write(true)
+                                .append(parser.is_op_fileappend)
+                                .create(true)
+                                .open(&val)
+                                .ok()
+                                .expect("failed to create file"),
+                        );
+                        parser.is_op_file_io = false;
                     } else if !parser.is_cmd_parsed {
                         parser.cmd = val.to_string();
                         parser.is_cmd_parsed = true;
@@ -250,6 +239,7 @@ impl Parser {
                 }
                 Token::RedirectStdout => {
                     parser.is_op_parsed = true;
+                    parser.is_op_file_io = true;
                     parser.is_op_filetrunc = true;
                     parser.is_src_stdout = true;
                     parser.is_src_stderr = false;
@@ -257,6 +247,7 @@ impl Parser {
                 }
                 Token::AppendStdout => {
                     parser.is_op_parsed = true;
+                    parser.is_op_file_io = true;
                     parser.is_op_fileappend = true;
                     parser.is_src_stdout = true;
                     parser.is_src_stderr = false;
@@ -264,6 +255,7 @@ impl Parser {
                 }
                 Token::RedirectStderr => {
                     parser.is_op_parsed = true;
+                    parser.is_op_file_io = true;
                     parser.is_op_filetrunc = true;
                     parser.is_src_stdout = false;
                     parser.is_src_stderr = true;
@@ -271,6 +263,7 @@ impl Parser {
                 }
                 Token::AppendStderr => {
                     parser.is_op_parsed = true;
+                    parser.is_op_file_io = true;
                     parser.is_op_fileappend = true;
                     parser.is_src_stdout = false;
                     parser.is_src_stderr = true;
