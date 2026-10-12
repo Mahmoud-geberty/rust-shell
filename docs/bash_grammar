@@ -1,0 +1,27 @@
+input       → linebreak list? EOF ;
+
+list        → andOr ( separator andOr )* separator? ;
+
+andOr       → pipeline ( ( "&&" | "||" ) linebreak pipeline )* ;
+
+pipeline    → "!"? command ( ( "|" | "|&" ) linebreak command )* ;
+
+command     → prefix* WORD element*
+            | prefix+ ;
+
+prefix      → ASSIGNMENT | redirect ;
+
+element     → WORD | redirect ;
+
+redirect    → IO_NUMBER? fileOp WORD
+            | IO_NUMBER? dupOp ( WORD | "-" )
+            | ( "&>" | "&>>" ) WORD ;
+
+fileOp      → "<" | ">" | ">>" | "<>" | ">|" ;
+
+dupOp       → "<&" | ">&" ;
+
+separator   → ( ";" | "&" ) linebreak
+            | NEWLINE+ ;
+
+linebreak   → NEWLINE* ;
