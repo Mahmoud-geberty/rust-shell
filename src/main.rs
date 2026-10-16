@@ -7,6 +7,7 @@ use std::process::Command;
 use std::{env, path::PathBuf};
 
 mod lexer;
+mod parser;
 use lexer::*;
 
 /// WARN: panics if the system has no PATH
@@ -171,7 +172,7 @@ impl Parser {
         };
         for token in lexer.tokens {
             match token {
-                Token::Identifier(val) => {
+                Token::Word(val) => {
                     if parser.is_op_file_io {
                         let file_op_src = if parser.is_src_stdout {
                             &mut parser.stdout

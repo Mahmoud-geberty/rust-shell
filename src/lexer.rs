@@ -30,7 +30,9 @@ use TokenState::*;
 #[derive(Debug)]
 pub enum Token {
     /// just a name
-    Identifier(String),
+    Word(String),
+    /// end of the command
+    EOF,
     /// > or 1> operator
     RedirectStdout,
     /// >> or 1>> operator
@@ -55,7 +57,7 @@ impl Lexer {
     /// wraps the input string into an Identifier token
     fn identifier(&mut self, token: &mut String) {
         let token_str = mem::replace(token, String::new());
-        self.tokens.push(Token::Identifier(token_str));
+        self.tokens.push(Token::Word(token_str));
     }
 
     fn redirect_stdout(&mut self) {
