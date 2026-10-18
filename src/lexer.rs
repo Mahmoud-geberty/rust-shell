@@ -27,12 +27,17 @@ pub enum TokenState {
 }
 use TokenState::*;
 
+// TODO: handle lexing new tokens like Linebreak and EOF
 #[derive(Debug)]
 pub enum Token {
     /// just a name
     Word(String),
+    /// zero or more newlines
+    Linebreak,
     /// end of the command
     EOF,
+    /// the io number in redirects, like 1 in 1>
+    IoNumber(i32),
     /// > or 1> operator
     RedirectStdout,
     /// >> or 1>> operator

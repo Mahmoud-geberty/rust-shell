@@ -2,7 +2,7 @@ use crate::lexer::Token;
 use AST::*;
 enum AST {
     Input {
-        linebreak: Linebreak,
+        linebreak: Token,
         list: Option<List>,
         eof: Token,
     },
@@ -16,5 +16,4 @@ enum AST {
     FileOp {},
     DupOp {},
     Separator {},
-    Linebreak,
 }
