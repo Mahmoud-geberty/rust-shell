@@ -7,7 +7,7 @@ use std::process::Command;
 use std::{env, path::PathBuf};
 
 mod lexer;
-mod parser;
+// mod parser;
 use lexer::*;
 
 /// WARN: panics if the system has no PATH
