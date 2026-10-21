@@ -1,4 +1,5 @@
 use std::env;
+use std::io;
 use std::mem;
 
 #[derive(Copy, Clone, PartialEq)]
@@ -96,7 +97,7 @@ struct State {
     digits: u32,
 }
 
-pub fn lex<'a>(trimmed_input: &'a str) -> Lexer {
+pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
     let mut state = State {
         current: Normal,
         prev: Normal,
@@ -109,7 +110,7 @@ pub fn lex<'a>(trimmed_input: &'a str) -> Lexer {
 
     let mut word = String::new();
     let mut lexer = Lexer::new();
-    let mut chars = trimmed_input.chars();
+    let mut chars = input_buff.chars().peekable();
 
     // TODO: look into abstracting the common behaviour in these states,
     // to make it easier to then add or adjust the behaviour
@@ -315,6 +316,13 @@ pub fn lex<'a>(trimmed_input: &'a str) -> Lexer {
                 }
             },
             Escape => match chars.next() {
+                Some('\n') => {
+                    if let None = chars.peek() {
+                        print!("\n> ");
+                    }
+                    io::stdin().read_line(&mut input_buff)?;
+                    state.current = state.prev;
+                }
                 Some(c) => {
                     word.push(c);
                     state.current = state.prev;
@@ -368,5 +376,5 @@ pub fn lex<'a>(trimmed_input: &'a str) -> Lexer {
             },
         }
     }
-    lexer
+    Ok(lexer)
 }

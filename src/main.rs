@@ -60,10 +60,10 @@ fn main() -> std::io::Result<()> {
         let mut input_buff = String::new();
         io::stdin().read_line(&mut input_buff)?;
 
-        let trimmed_input = input_buff.trim();
+        // let trimmed_input = input_buff.trim();
 
-        let lexer = lexer::lex(trimmed_input);
-        // println!("tokens: {lexer:?}");
+        let lexer = lexer::lex(input_buff);
+        println!("tokens: {lexer:?}");
 
         let mut parsed = Parser::parse(lexer);
         // dbg!("{parsed:#?}");

@@ -1,4 +1,4 @@
-input       → linebreak list? EOF ;
+input       → list? EOF ;
 
 list        → andOr ( separator andOr )* separator? ;
 
