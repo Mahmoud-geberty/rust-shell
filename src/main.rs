@@ -58,15 +58,22 @@ fn main() -> std::io::Result<()> {
         io::stdout().flush()?;
 
         let mut input_buff = String::new();
-        // TODO add a check here for incompleted commands like those terminated by a "separator" or
+        // TODO: add a check here for incompleted commands like those terminated by a "separator" or
         // \ "escaped newline", if incomplete then prompt again before lexing, this way the lexer
         // doesn't need to own this stdin lock or the input buffer String object until it becomes
         // essentially immutable
         io::stdin().read_line(&mut input_buff)?;
+        while input_buff.trim_end().ends_with(&['\\', '&', '|']) {
+            print!("> ");
+            io::stdout().flush()?;
+            input_buff.truncate(input_buff.trim_end().len());
+            io::stdin().read_line(&mut input_buff)?;
+        }
 
-        // let trimmed_input = input_buff.trim();
+        println!("final command: {input_buff}");
+        let trimmed_input = input_buff.trim();
 
-        let lexer = lexer::lex(input_buff)?;
+        let lexer = lexer::lex(&trimmed_input)?;
         println!("tokens: {lexer:?}");
 
         let mut parsed = Parser::parse(lexer);

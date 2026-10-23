@@ -1,5 +1,4 @@
 use std::env;
-use std::io;
 use std::mem;
 
 #[derive(Copy, Clone, PartialEq)]
@@ -66,6 +65,11 @@ impl Lexer {
         self.tokens.push(Token::Word(token_str));
     }
 
+    /// record a Linebreak token for untrimmed newlines
+    fn linebreak(&mut self) {
+        self.tokens.push(Token::Linebreak);
+    }
+
     fn redirect_stdout(&mut self) {
         self.tokens.push(Token::RedirectStdout);
     }
@@ -97,7 +101,7 @@ struct State {
     digits: u32,
 }
 
-pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
+pub fn lex<'a>(input_fmt: &str) -> std::io::Result<Lexer> {
     let mut state = State {
         current: Normal,
         prev: Normal,
@@ -110,7 +114,7 @@ pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
 
     let mut word = String::new();
     let mut lexer = Lexer::new();
-    let mut chars = input_buff.chars().peekable();
+    let mut chars = input_fmt.chars().peekable();
 
     // TODO: look into abstracting the common behaviour in these states,
     // to make it easier to then add or adjust the behaviour
@@ -129,11 +133,13 @@ pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
                         state.prev = Normal;
                     }
                     Some('\\') => {
+                        println!("found backslash in Normal");
                         state.current = Escape;
                         state.prev = Normal;
                     }
                     Some('~') if !state.is_home_expanded => state.current = HomeCheck,
                     Some(c) if c.is_ascii_whitespace() => {
+                        println!("found whitespace in Normal");
                         if word.len() > 0 {
                             lexer.identifier(&mut word);
                         }
@@ -155,6 +161,7 @@ pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
                     }
                     Some(c) => word.push(c),
                     None => {
+                        println!("complete a word in Normal");
                         lexer.identifier(&mut word);
                         break;
                     }
@@ -317,13 +324,14 @@ pub fn lex<'a>(mut input_buff: String) -> std::io::Result<Lexer> {
             },
             Escape => match chars.next() {
                 Some('\n') => {
-                    if let None = chars.peek() {
-                        print!("\n> ");
+                    println!("found newline");
+                    if word.len() > 0 {
+                        lexer.identifier(&mut word);
                     }
-                    io::stdin().read_line(&mut input_buff)?;
-                    state.current = state.prev;
+                    lexer.linebreak();
                 }
                 Some(c) => {
+                    println!("entered Escape and matched regular char {c}");
                     word.push(c);
                     state.current = state.prev;
                 }
