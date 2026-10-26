@@ -66,7 +66,11 @@ fn main() -> std::io::Result<()> {
         while input_buff.trim_end().ends_with(&['\\', '&', '|']) {
             print!("> ");
             io::stdout().flush()?;
-            input_buff.truncate(input_buff.trim_end().len());
+            let trimmed_len = input_buff
+                .trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '\\')
+                .len();
+            input_buff.truncate(trimmed_len);
+            input_buff.push(' ');
             io::stdin().read_line(&mut input_buff)?;
         }
 

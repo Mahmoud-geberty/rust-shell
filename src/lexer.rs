@@ -32,12 +32,14 @@ use TokenState::*;
 pub enum Token {
     /// just a name
     Word(String),
-    /// zero or more newlines
-    Linebreak,
     /// end of the command
     EOF,
     /// the io number in redirects, like 1 in 1>
     IoNumber(i32),
+    /// the && operator
+    AndOp,
+    /// the || operator
+    OrOp,
     /// > or 1> operator
     RedirectStdout,
     /// >> or 1>> operator
@@ -63,11 +65,6 @@ impl Lexer {
     fn identifier(&mut self, token: &mut String) {
         let token_str = mem::replace(token, String::new());
         self.tokens.push(Token::Word(token_str));
-    }
-
-    /// record a Linebreak token for untrimmed newlines
-    fn linebreak(&mut self) {
-        self.tokens.push(Token::Linebreak);
     }
 
     fn redirect_stdout(&mut self) {
@@ -133,13 +130,11 @@ pub fn lex<'a>(input_fmt: &str) -> std::io::Result<Lexer> {
                         state.prev = Normal;
                     }
                     Some('\\') => {
-                        println!("found backslash in Normal");
                         state.current = Escape;
                         state.prev = Normal;
                     }
                     Some('~') if !state.is_home_expanded => state.current = HomeCheck,
                     Some(c) if c.is_ascii_whitespace() => {
-                        println!("found whitespace in Normal");
                         if word.len() > 0 {
                             lexer.identifier(&mut word);
                         }
@@ -161,7 +156,6 @@ pub fn lex<'a>(input_fmt: &str) -> std::io::Result<Lexer> {
                     }
                     Some(c) => word.push(c),
                     None => {
-                        println!("complete a word in Normal");
                         lexer.identifier(&mut word);
                         break;
                     }
@@ -323,15 +317,7 @@ pub fn lex<'a>(input_fmt: &str) -> std::io::Result<Lexer> {
                 }
             },
             Escape => match chars.next() {
-                Some('\n') => {
-                    println!("found newline");
-                    if word.len() > 0 {
-                        lexer.identifier(&mut word);
-                    }
-                    lexer.linebreak();
-                }
                 Some(c) => {
-                    println!("entered Escape and matched regular char {c}");
                     word.push(c);
                     state.current = state.prev;
                 }
